@@ -38,6 +38,7 @@ from src.llm.generation_backend import GenerationError, GenerationResult
 from src.schemas.market_light import MARKET_LIGHT_REGIONS, MarketLightQuoteCoverage, MarketLightSnapshot
 from src.services.run_diagnostics import record_llm_run, record_llm_run_started
 from src.services.intelligence_service import IntelligenceService
+from src.services.market_data_quality import normalize_market_index_item
 from data_provider.base import DataFetcherManager
 from data_provider.board_rankings import BOARD_MOVERS_SAMPLE_SOURCE
 from data_provider.us_index_mapping import get_us_index_yf_symbol
@@ -195,9 +196,11 @@ class MarketIndex:
     volume: float = 0.0          # 成交量（手）
     amount: float = 0.0          # 成交额（元）
     amplitude: float = 0.0       # 振幅(%)
+    data_quality: Optional[str] = None
+    data_quality_warnings: List[str] = field(default_factory=list)
     
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        result = {
             'code': self.code,
             'name': self.name,
             'current': self.current,
@@ -210,6 +213,11 @@ class MarketIndex:
             'amount': self.amount,
             'amplitude': self.amplitude,
         }
+        if self.data_quality is not None:
+            result['data_quality'] = self.data_quality
+        if self.data_quality_warnings:
+            result['data_quality_warnings'] = list(self.data_quality_warnings)
+        return result
 
 
 @dataclass
@@ -811,19 +819,29 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 
             if data_list:
                 for item in data_list:
+                    normalized_item, quality_warnings = normalize_market_index_item(item)
+                    if quality_warnings:
+                        logger.warning(
+                            "[Market] %s action=validate_index status=degraded code=%s warnings=%s",
+                            self._log_context(),
+                            normalized_item.get("code"),
+                            ",".join(quality_warnings),
+                        )
                     index = MarketIndex(
-                        code=item['code'],
-                        name=item['name'],
-                        current=item['current'],
-                        change=item['change'],
-                        change_pct=item['change_pct'],
-                        open=item['open'],
-                        high=item['high'],
-                        low=item['low'],
-                        prev_close=item['prev_close'],
-                        volume=item['volume'],
-                        amount=item['amount'],
-                        amplitude=item['amplitude']
+                        code=normalized_item['code'],
+                        name=normalized_item['name'],
+                        current=normalized_item['current'],
+                        change=normalized_item['change'],
+                        change_pct=normalized_item['change_pct'],
+                        open=normalized_item['open'],
+                        high=normalized_item['high'],
+                        low=normalized_item['low'],
+                        prev_close=normalized_item['prev_close'],
+                        volume=normalized_item['volume'],
+                        amount=normalized_item['amount'],
+                        amplitude=normalized_item['amplitude'],
+                        data_quality=normalized_item.get('data_quality'),
+                        data_quality_warnings=quality_warnings,
                     )
                     indices.append(index)
 
